@@ -1,0 +1,8 @@
+name: "stm32mp2-tee"
+description: "STM32MP2 Trusty TEE module: build scripts and prebuilt Trusty images."
+third_party {
+  homepage: "https://www.st.com/"
+  version: "v6.2.1"
+  last_upgrade_date { year: 2026 month: 7 day: 30 }
+  license_type: NOTICE
+}

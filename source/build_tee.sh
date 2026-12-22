@@ -19,7 +19,7 @@
 #######################################
 # Constants
 #######################################
-SCRIPT_VERSION="1.7"
+SCRIPT_VERSION="1.8"
 
 SOC_FAMILY="stm32mp2"
 SOC_NAME="stm32mp25"
@@ -41,6 +41,12 @@ TEE_PREBUILT_PATH="device/stm/${SOC_FAMILY}-tee/prebuilt"
 # Board name and flavour shall be listed in associated order (max : two boards)
 DEFAULT_BOARD_NAME_LIST=( "eval" "dk" )
 DEFAULT_BOARD_FLAVOUR_LIST=( "ev1" "dk" )
+
+# Trusty storage RPMB block count (256 bytes per block), in the same order as
+# the board name list. It shall not exceed the eMMC RPMB partition size / 256.
+#  - eval: eMMC RPMB 512 KiB -> 2048 blocks
+#  - dk  : eMMC RPMB 4 MiB   -> 8184 blocks (2 MiB used)
+DEFAULT_BOARD_RPMB_BLOCK_COUNT_LIST=( "2048" "8184" )
 
 #######################################
 # Variables
@@ -190,12 +196,13 @@ state()
 init_nb_states()
 {
 
-  # one generation per soc
-  nb_states=1
+  board_nb=${#board_name_list[@]}
+
+  # one generation per board (RPMB block count is board specific)
+  nb_states=${board_nb}
 
   # one installation per board
   if [[ ${do_install} == 1 ]]; then
-    board_nb=${#board_name_list[@]}
     nb_states=$((nb_states+${board_nb}))
   fi
 
@@ -225,9 +232,30 @@ update_board_flavour()
 }
 
 #######################################
+# Update RPMB block count based on board name
+# Globals:
+#   I DEFAULT_BOARD_NAME_LIST
+#   I DEFAULT_BOARD_RPMB_BLOCK_COUNT_LIST
+#   O rpmb_block_count
+# Arguments:
+#   $1 = Board name
+# Returns:
+#   None
+#######################################
+update_board_rpmb_block_count()
+{
+  if [[ $1 == ${DEFAULT_BOARD_NAME_LIST[0]} ]]; then
+    rpmb_block_count=${DEFAULT_BOARD_RPMB_BLOCK_COUNT_LIST[0]}
+  else
+    rpmb_block_count=${DEFAULT_BOARD_RPMB_BLOCK_COUNT_LIST[1]}
+  fi
+}
+
+#######################################
 # Generate TEE binary
 # Globals:
 #   I soc_version
+#   I rpmb_block_count
 # Arguments:
 #   None
 # Returns:
@@ -235,8 +263,9 @@ update_board_flavour()
 #######################################
 generate_tee()
 {
-  debug "./trusty/vendor/google/aosp/scripts/build.py ${soc_version}"
-  ./trusty/vendor/google/aosp/scripts/build.py ${soc_version} &>${redirect_out}
+  # STORAGE_RPMB_BLOCK_COUNT is read from the environment by the Trusty makefiles
+  debug "STORAGE_RPMB_BLOCK_COUNT=${rpmb_block_count} ./trusty/vendor/google/aosp/scripts/build.py ${soc_version}"
+  STORAGE_RPMB_BLOCK_COUNT=${rpmb_block_count} ./trusty/vendor/google/aosp/scripts/build.py ${soc_version} &>${redirect_out}
 
   if [ $? -ne 0 ]; then
     error "Not possible to generate the TRUSTY OS images"
@@ -353,22 +382,22 @@ init_nb_states
 
 for soc_version in "${SOC_VERSIONS[@]}"
 do
+  # The TRUSTY image depends on the board (RPMB size), so generate it for each
+  # board and install it right away as the build output is overwritten.
+  for board_name in "${board_name_list[@]}"
+  do
+    update_board_flavour "${board_name}"
+    update_board_rpmb_block_count "${board_name}"
 
-  # generate binaries for soc
-  state "Generate TRUSTY image for ${soc_version} device"
-  generate_tee
+    state "Generate TRUSTY image for ${soc_version}-${board_flavour} board (RPMB block count: ${rpmb_block_count})"
+    generate_tee
 
-  if [[ ${do_install} == 1 ]]; then
-    for board_name in "${board_name_list[@]}"
-    do
-      update_board_flavour "${board_name}"
-
+    if [[ ${do_install} == 1 ]]; then
       # Update prebuilt images in required directory
       state "Update TRUSTY prebuilt image for ${soc_version}-${board_flavour} board"
       install_tee
-
-    done
-  fi
+    fi
+  done
 done
 
 popd >/dev/null 2>&1
